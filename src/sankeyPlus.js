@@ -919,9 +919,48 @@ function getRGBColor(color) {
   return rgb
 }
 
+let animationFrameIds = [];
 let animateDash;
 
-//compute position and rotation of arrows in path
+function cancelArrowAnimations() {
+  animationFrameIds.forEach(id => cancelAnimationFrame(id));
+  animationFrameIds = [];
+}
+
+function createArrowSpeedScale(links, minRange, maxRange) {
+  let max = 0;
+  let min = Number.POSITIVE_INFINITY;
+  const usesSpeed = links[0] && links[0].speed;
+
+  links.forEach(link => {
+    const metric = usesSpeed ? link.speed : link.value;
+    if (metric > max) max = metric;
+    if (metric < min) min = metric;
+  });
+
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    return () => minRange;
+  }
+
+  if (min === max) {
+    const constantSpeed = (minRange + maxRange) / 2;
+    return () => constantSpeed;
+  }
+
+  return d3.scaleLinear()
+    .domain([min, max])
+    .range([minRange, maxRange]);
+}
+
+function getMovingArrowStep(pathLength, baseStep, maxHeadsPerLink) {
+  if (!maxHeadsPerLink || maxHeadsPerLink <= 0) {
+    return baseStep;
+  }
+
+  const minStepForCap = pathLength / maxHeadsPerLink;
+  return Math.max(baseStep, minStepForCap);
+}
+
 const translateAlong = (path, offset, speed) => {
   const l = path.getTotalLength();
   const interpolate = d3.interpolate(0, l);
@@ -934,37 +973,39 @@ const translateAlong = (path, offset, speed) => {
   };
 };
 
-let animationFrameIds = [];
 
-// Animate arrows along the path with interpolation
+
 function animateArrows(arrows, thisPath, arrowHeadData, speed) {
   let start = null;
-  const frameRate = 20; // Target frame rate
-  const frameInterval = 1000 / frameRate; // Frame interval in ms
-  let lastFrameTime = 0;
+  const pathLength = thisPath.getTotalLength();
+  const stepBack = Math.min(1, pathLength / 10);
+  const headCount = Math.max(arrowHeadData.length, 1);
+  const offsets = arrowHeadData.map((d, i) => d.index !== undefined ? d.index / headCount : i / headCount);
+  const speedValues = arrowHeadData.map(d => (d.arrow.speed ? speed(d.arrow.speed) : speed(d.arrow.value)));
+  const index = animationFrameIds.length;
 
   function step(timestamp) {
     if (!start) start = timestamp;
-    const elapsed = (timestamp - start) / 1500;
+    const elapsed = (timestamp - start) / 2000;
 
-    if (timestamp - lastFrameTime >= frameInterval) {
-      lastFrameTime = timestamp;
-      arrows.attr("transform", (d, i) =>
-        translateAlong(
-          thisPath,
-          i / arrowHeadData.length,
-          d.arrow.speed ? speed(d.arrow.speed) : speed(d.arrow.value)
-        )(elapsed)
-      );
-    }
+    arrows.attr("transform", function (_d, i) {
+      const tOffset = (elapsed * speedValues[i] / 2 + offsets[i]) % 1;
+      const positionLength = tOffset * pathLength;
+      const p = thisPath.getPointAtLength(positionLength);
+      const previousLength = positionLength > stepBack
+        ? positionLength - stepBack
+        : pathLength + positionLength - stepBack;
+      const p0 = thisPath.getPointAtLength(previousLength);
+      const angle = Math.atan2(p.y - p0.y, p.x - p0.x) * 180 / Math.PI;
+      return "translate(" + p.x + "," + p.y + ") rotate(" + angle + ")";
+    });
 
-    const animationFrameId = requestAnimationFrame(step); // Call step function recursively
-    animationFrameIds.push(animationFrameId);
+    animationFrameIds[index] = requestAnimationFrame(step);
   }
 
-  const animationFrameId = requestAnimationFrame(step);
-  animationFrameIds.push(animationFrameId);
+  animationFrameIds[index] = requestAnimationFrame(step);
 }
+
 function repeat(arrows, thisPath, arrowHeadData, speed) {
   animateArrows(arrows, thisPath, arrowHeadData, speed);
 }
@@ -989,6 +1030,7 @@ class SankeyChart {
       useManualScale: false,
       showCanvasBorder: false,
       scale: 0.2,
+      fontSize: 10,
       nodes: {
         width: 24, //dx
         padding: 25,
@@ -1018,6 +1060,7 @@ class SankeyChart {
         length: 10,
         gap: 25,
         headSize: 4,
+        maxHeadsPerLink: null,
       },
     };
 
@@ -1310,28 +1353,11 @@ class SankeyChart {
         });
       } else if (this.config.arrows.type === "moving arrows") {
         if (displayArrows !== null) {
-          //clear animations
-          animationFrameIds.forEach(id => cancelAnimationFrame(id));
-          animationFrameIds = [];
+          // clear ongoing moving-arrow animations before rebuilding heads
+          cancelArrowAnimations();
 
-          //computes everything again
-          let max = 0
-          let min = Number.POSITIVE_INFINITY
-          const links = this.graph.links;
-          if (links[0].speed)
-            links.forEach(d => {
-              if (d.speed > max) max = d.speed
-              if (d.speed < min) min = d.speed
-            })
-          else
-            links.forEach(d => {
-              if (d.value > max) max = d.value
-              if (d.value < min) min = d.value
-            })
-          const speed = d3.scaleLinear()
-            .domain([min, max])
-            .range([0.07, 0.1]);
-
+          const speed = createArrowSpeedScale(this.graph.links, 0.07, 0.1);
+          const maxHeadsPerLink = this.config.arrows.maxHeadsPerLink;
 
           gapLength = 15;
           totalDashArrayLength = arrowLength + gapLength;
@@ -1341,7 +1367,8 @@ class SankeyChart {
             let parentG = d3.select(this.parentNode);
 
             let pathLength = thisPath.getTotalLength();
-            let numberOfArrows = Math.ceil(pathLength / totalDashArrayLength);
+            const movingArrowStep = getMovingArrowStep(pathLength, totalDashArrayLength, maxHeadsPerLink);
+            let numberOfArrows = Math.ceil(pathLength / movingArrowStep);
 
             // remove the last arrow head if it will overlap the target node
             if (
@@ -1353,7 +1380,7 @@ class SankeyChart {
             }
 
             let arrowHeadData = d3.range(numberOfArrows).map(function (d, i) {
-              let length = i * totalDashArrayLength + arrowLength;
+              let length = i * movingArrowStep + arrowLength;
 
               let point = thisPath.getPointAtLength(length);
               let previousPoint = thisPath.getPointAtLength(length - 2);
@@ -1423,7 +1450,6 @@ class SankeyChart {
               })
               .attr("class", "arrow-heads")
               .style("fill", "#ffffff");
-
 
             repeat(arrows, thisPath, arrowHeadData, speed);
           })
@@ -1563,7 +1589,7 @@ class SankeyChart {
       .append("g")
       .attr("class", "nodes")
       .attr("font-family", "sans-serif")
-      .attr("font-size", 10)
+      .attr("font-size", this.config.fontSize + "px")
       .selectAll("g");
 
 
@@ -1721,7 +1747,6 @@ class SankeyChart {
     //color the links 
     path
       .style("stroke", d => {
-
         if (CSS.supports('color', d.color))
           d.defColor = d.color
         else {
@@ -1953,22 +1978,9 @@ class SankeyChart {
 
         clearInterval(animateDash);
       } else if (this.config.arrows.type === "moving arrows") {
-        let max = 0
-        let min = Number.POSITIVE_INFINITY
-        const links = this.graph.links;
-        if (links[0].speed)
-          links.forEach(d => {
-            if (d.speed > max) max = d.speed
-            if (d.speed < min) min = d.speed
-          })
-        else
-          links.forEach(d => {
-            if (d.value > max) max = d.value
-            if (d.value < min) min = d.value
-          })
-        const speed = d3.scaleLinear()
-          .domain([min, max])
-          .range([0.07, 0.1]);
+        cancelArrowAnimations();
+        const speed = createArrowSpeedScale(this.graph.links, 0.07, 0.1);
+        const maxHeadsPerLink = this.config.arrows.maxHeadsPerLink;
 
         arrows.each(function (arrow) {
           let thisPath = d3.select(this).node();
@@ -1977,7 +1989,8 @@ class SankeyChart {
 
           gapLength = 15;
           totalDashArrayLength = gapLength + arrow.width;
-          let numberOfArrows = Math.ceil(pathLength / totalDashArrayLength);
+          const movingArrowStep = getMovingArrowStep(pathLength, totalDashArrayLength, maxHeadsPerLink);
+          let numberOfArrows = Math.ceil(pathLength / movingArrowStep);
 
           // remove the last arrow head if it will overlap the target node
           if (
@@ -1989,7 +2002,7 @@ class SankeyChart {
           }
 
           let arrowHeadData = d3.range(numberOfArrows).map(function (d, i) {
-            let length = i * totalDashArrayLength + arrowLength;
+            let length = i * movingArrowStep + arrowLength;
 
             let point = thisPath.getPointAtLength(length);
             let previousPoint = thisPath.getPointAtLength(length - 2);
@@ -2058,9 +2071,8 @@ class SankeyChart {
             })
             .attr("class", "arrow-heads")
             .style("fill", "#ffffff");
-
           repeat(arrows, thisPath, arrowHeadData, speed);
-        })
+        });
 
         clearInterval(animateDash);
 
@@ -2109,7 +2121,7 @@ class SankeyChart {
         })
         .attr("y", d => this.config.links.percentage === "source" ? d.y0 : d.y1)
         .attr("fill", this.config.labelColor)
-        .attr("font-size", "10px")
+        .attr("font-size", `${parseInt(this.config.fontSize - 2)}px`)
         .attr("dy", "0.35em")
         //.style("stroke", this.config.labelColor === "#fff" ? "black" : "white")
         //.style("stroke-width", "0.02em")
@@ -2135,7 +2147,7 @@ class SankeyChart {
           })
           .attr("y", d => d.y0)
           .attr("fill", this.config.labelColor)
-          .attr("font-size", "10px")
+          .attr("font-size", `${this.config.fontSize}px`)
           .attr("dy", "0.35em")
           //.style("stroke", this.config.labelColor === "#fff" ? "black" : "white")
           //.style("stroke-width", "0.02em")
@@ -2230,7 +2242,7 @@ class SankeyChart {
         .style("text-anchor", "middle") // Center the text
         .attr("startOffset", "50%") // Position the text in the middle of the path
         .attr("fill", this.config.labelColor)
-        .attr("font-size", d => this.config.links.adaptiveLabel === "true" ? sizeLabel(d.width) > 5 ? sizeLabel(d.width) + "px" : "0px" : "10px")
+        .attr("font-size", d => this.config.links.adaptiveLabel === "true" ? sizeLabel(d.width) > 5 ? sizeLabel(d.width) + "px" : "0px" : `${this.config.fontSize}px`)
         .attr("dy", "0.35em")
         //.style("text-shadow", this.config.labelColor === "#fff" ? "0.09em 0 black, 0 0.09em black, -0.09em 0 black, 0 -0.09em black" : "0.09em 0 white, 0 0.09em white, -0.09em 0 white, 0 -0.09em white")
         .style("stroke", this.config.labelColor === "#fff" ? "black" : "white")
@@ -2246,13 +2258,13 @@ class SankeyChart {
       /* link.each(function (d, i) {
          // Get the current text element
          const textElement = d3.select(this).select(".values");
- 
+     
          // Calculate the bounding box of the text element
          const bbox = textElement.node().getBBox();
- 
+     
          // Adjustments for padding around the text
          const padding = 2;
- 
+     
          // Insert a rect element before the text element
          d3.select(this)
            .insert("rect", "text")
