@@ -1565,6 +1565,9 @@ class SankeyChart {
     const numberFormat = new Intl.NumberFormat('en-EN', {
       maximumFractionDigits: 1,
     });
+    //config.valueFormat (optional): function number -> string used for the values of the
+    //links and nodes (e.g. the measure's format in the workbook); default: numberFormat
+    const valueFormat = this.config.valueFormat || (v => numberFormat.format(v));
 
     let colorNode = d3.scaleOrdinal(d3.schemeTableau10);
     if (this.config.nodes.colorPalette) {
@@ -1700,7 +1703,7 @@ class SankeyChart {
       d.sourceLinks.forEach(link => {
         totalOut += link.value
       });
-      string += `\nIn: ${numberFormat.format(totalIn)}\nOut: ${numberFormat.format(totalOut)}`
+      string += `\nIn: ${valueFormat(totalIn)}\nOut: ${valueFormat(totalOut)}`
 
       return string;
     });
@@ -1768,7 +1771,7 @@ class SankeyChart {
 
 
     link.append("title").text(d => {
-      let string = `${d.source.name} → ${d.target.name} \nValue: ${numberFormat.format(d.value)}`;
+      let string = `${d.source.name} → ${d.target.name} \nValue: ${valueFormat(d.value)}`;
       if (this.config.links.percentage !== "none") {
         if (this.config.links.percentage === "source" || this.config.links.percentage === "both") {
           let percentage = d.value / d.source.value * 100;
@@ -2250,7 +2253,7 @@ class SankeyChart {
         .style("font-weight", "500")
         .text(d => {
           let value = d.value;
-          value = d3.format(".3~s")(d.value);
+          value = (this.config.valueFormat || d3.format(".3~s"))(d.value);
           return `${value}`;
         })
 
