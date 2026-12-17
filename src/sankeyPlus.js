@@ -13,7 +13,6 @@ import {
 } from "./nodeAttributes.js";
 import { selfLinking } from "./linkAttributes.js";
 import { left, right, center, justify } from "./align.js";
-import { clone } from "./clone.js"; //https://github.com/pvorb/clone
 import {
   ascendingBreadth,
   ascendingTargetBreadth,
@@ -392,7 +391,10 @@ function createVirtualNodes(inputGraph, useVirtualRoutes, id) {
     let l = graph.links.length;
     while (l--) {
       if (graph.links[l].type == "replaced") {
-        let obj = clone(graph.links[l]);
+        // Shallow copy: the link keeps pointing to the real nodes. A deep clone copied the whole
+        // graph (nodes -> links -> nodes...) for each link, which froze the page on graphs with
+        // many links spanning several columns.
+        let obj = Object.assign({}, graph.links[l]);
         graph.links.splice(l, 1);
         graph.replacedLinks.push(obj);
       }
@@ -867,14 +869,14 @@ function addVirtualPathData(inputGraph, virtualLinkType) {
       replacedLink.path = normalPath(replacedLink);
     }
 
-    let copy = clone(replacedLink);
+    let copy = Object.assign({}, replacedLink);
     graph.links.push(copy);
   });
 
   let l = graph.links.length;
   while (l--) {
     if (graph.links[l].type == "virtual") {
-      let obj = clone(graph.links[l]);
+      let obj = Object.assign({}, graph.links[l]);
       graph.links.splice(l, 1);
       graph.virtualLinks.push(obj);
     }
@@ -883,7 +885,7 @@ function addVirtualPathData(inputGraph, virtualLinkType) {
   let n = graph.nodes.length;
   while (n--) {
     if (graph.nodes[n].virtual) {
-      let obj = clone(graph.nodes[n]);
+      let obj = Object.assign({}, graph.nodes[n]);
       graph.nodes.splice(n, 1);
       graph.virtualNodes.push(obj);
     }

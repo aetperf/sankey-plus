@@ -67,10 +67,24 @@ function linkColumnDistance(link) {
 
 
 
+// Map node id -> its links, keeping the order of the links array
+function groupLinks(links, keyOf) {
+  const groups = new Map();
+  links.forEach(function (l) {
+    const key = keyOf(l);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(l);
+  });
+  return groups;
+}
+
 // sort and set the links' y0 for each node
 export function sortSourceLinks(inputGraph, id) {
 
   let graph = inputGraph;
+
+  // links of each source node, in the order of graph.links (one pass instead of a filter per node)
+  const linksBySource = groupLinks(graph.links, function (l) { return getNodeID(l.source, id); });
 
   graph.nodes.forEach(function (node) {
     // move any nodes up which are off the bottom
@@ -78,9 +92,7 @@ export function sortSourceLinks(inputGraph, id) {
       node.y = node.y - (node.y + (node.y1 - node.y0) - graph.y1);
     }
 
-    var nodesSourceLinks = graph.links.filter(function (l) {
-      return getNodeID(l.source, id) == getNodeID(node, id);
-    });
+    var nodesSourceLinks = (linksBySource.get(getNodeID(node, id)) || []).slice();
 
     var nodeSourceLinksLength = nodesSourceLinks.length;
 
@@ -191,10 +203,11 @@ export function sortSourceLinks(inputGraph, id) {
 export function sortTargetLinks(inputGraph, id) {
   let graph = inputGraph;
 
+  // links of each target node, in the order of graph.links (one pass instead of a filter per node)
+  const linksByTarget = groupLinks(graph.links, function (l) { return getNodeID(l.target, id); });
+
   graph.nodes.forEach(function (node) {
-    var nodesTargetLinks = graph.links.filter(function (l) {
-      return getNodeID(l.target, id) == getNodeID(node, id);
-    });
+    var nodesTargetLinks = (linksByTarget.get(getNodeID(node, id)) || []).slice();
 
     var nodesTargetLinksLength = nodesTargetLinks.length;
 
